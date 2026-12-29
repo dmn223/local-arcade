@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMaze,inspectMaze,newMazeGame,mazeMove,slide,undoMaze} from '../src/maze.js';
-import {CONFIGS,SIZE,autoPlace,pieceCells,canPlace,place,dragAnchor,shoot,destroyedPieces} from '../src/fleet.js';
+import {CONFIGS,SIZE,autoPlace,pieceCells,canPlace,place,dragAnchor,shoot,destroyedPieces,newBattle,prepareDuel} from '../src/fleet.js';
 test('large maze levels are deterministic, paintable and cannot trap the player',()=>{
  for(let level=1;level<=32;level++){
   const m=createMaze(level),stats=inspectMaze(m);
@@ -57,4 +57,14 @@ test('plane cockpit destroys plane, boat requires all hits, victory requires eve
  }
  assert.equal(result.won,true);assert.equal(destroyedPieces('mixed',fleet,shots).length,5);
  assert.equal(shoot('mixed',fleet,shots,-1),null);
+});
+
+test('duel migration preserves saved fleets and shots from the former pass-and-play mode',()=>{
+ let b=newBattle();b.placements=[autoPlace('mixed'),autoPlace('mixed')];const fleets=structuredClone(b.placements);
+ b.phase='play';b.turn=0;b.shots[0]={5:'miss'};b.pending={message:'Ratare!',status:'miss'};delete b.lastShots;
+ prepareDuel(b);assert.equal(b.turn,1);assert.equal(b.pending,null);assert.deepEqual(b.shots[0],{5:'miss'});assert.deepEqual(b.placements,fleets);assert.equal(b.lastShots[0].status,'miss');
+ prepareDuel(b);assert.equal(b.turn,1,'migration is idempotent');
+ b.phase='handoff';b.nextPhase='play';b.nextPlayer=0;b.pending={message:'Lovitura!',status:'hit'};
+ prepareDuel(b);assert.equal(b.phase,'play');assert.equal(b.turn,0);assert.equal(b.lastShots[1].status,'hit');assert.equal(b.nextPhase,null);
+ b.phase='handoff';b.nextPhase='setup';b.nextPlayer=1;prepareDuel(b);assert.equal(b.phase,'handoff','secret setup must remain private');
 });
