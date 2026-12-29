@@ -4,16 +4,36 @@ import {readState,writeState} from './storage.js';
 
 const app=document.querySelector('#app');
 let state=readState(), view='home', battleMode=null, mazeBoard=null, storageOK=true, toastTimer;
-let mazeAnimating=false, queuedMazeDir=null, mazeMotionToken=0;
+let mazeAnimating=false, queuedMazeDirs=[], mazeMotionToken=0, mazeZoom=1, mazeSaveTimer=null;
 let fleetDrag=null, suppressFleetClickUntil=0;
 const mazePaintColor=index=>`hsl(${(278+index*4.7)%360}, 82%, 64%)`;
 function mazePlayerVariables(board,position){
   const row=Math.floor(position/board.cols),col=position%board.cols;
-  return `--px:${(col+.5)*100/board.cols}%;--py:${(row+.5)*100/board.rows}%`;
+  return `--tx:${(col+.5)*100/.74-50}%;--ty:${(row+.5)*100/.74-50}%`;
 }
-function cancelMazeMotion(){mazeMotionToken++;mazeAnimating=false;queuedMazeDir=null;}
+function mazeCameraVariables(board,row,col){
+  const cap=1-1/mazeZoom;
+  const x=Math.max(0,Math.min(cap,(col+.5)/board.cols-.5/mazeZoom));
+  const y=Math.max(0,Math.min(cap,(row+.5)/board.rows-.5/mazeZoom));
+  return {x:`${-100*x}%`,y:`${-100*y}%`};
+}
+function setMazeCamera(board,row,col){
+  if(mazeZoom===1)return;
+  const pos=mazeCameraVariables(mazeBoard,row,col);
+  board.style.setProperty('--camera-x',pos.x);board.style.setProperty('--camera-y',pos.y);
+}
+function cancelMazeMotion(){mazeMotionToken++;mazeAnimating=false;queuedMazeDirs=[];}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function save(){storageOK=writeState(state);}
+function save(){
+ if(mazeSaveTimer!==null){clearTimeout(mazeSaveTimer);mazeSaveTimer=null;}
+ storageOK=writeState(state);
+}
+function scheduleMazeSave(){
+ if(mazeSaveTimer!==null)return;
+ // Persist outside the swipe event, so serialising the local undo history cannot delay the first frame.
+ mazeSaveTimer=setTimeout(()=>{mazeSaveTimer=null;save();},45);
+}
+function flushMazeSave(){if(mazeSaveTimer!==null)save();}
 function icon(name){return ({back:'←',maze:'◇',planes:'✈',ships:'⚓',offline:'●',up:'↑',right:'→',down:'↓',left:'←',rotate:'↻',undo:'↶',home:'⌂'})[name]||'';}
 function topBar(title='',back=false){
   return `<header class="topbar"><div class="brand">${back?`<button class="icon-btn back" data-action="home" aria-label="Înapoi la jocuri">←</button>`:`<div class="brand-mark" aria-hidden="true">P<span>+</span></div>`}<div><div class="brand-name">${title||'Patri Plays'}</div><div class="brand-sub">${back?'Patri Plays':'ARCADĂ PERSONALĂ'}</div></div></div><div class="connection"><i></i><span>${navigator.onLine?'Online':'Offline'}</span></div></header>`;
@@ -35,11 +55,13 @@ function loadMaze(){
 }
 function renderMaze(){
  const g=state.maze,b=mazeBoard;
+ const camera=mazeCameraVariables(b,Math.floor(g.position/b.cols),g.position%b.cols);
  const painted=new Map(g.painted.map((cell,index)=>[cell,mazePaintColor(index)])), percent=Math.round(g.painted.length/b.total*100);
  const cells=b.walls.map((wall,i)=>`<div class="maze-cell${wall?' wall':painted.has(i)?' painted':''}"${painted.has(i)?` style="--paint:${painted.get(i)}"`:''}></div>`).join('');
  return topBar('Maze',true)+`<section class="game-heading"><div><div class="eyebrow">NIVEL ${g.level} · FOARTE DIFICIL</div><h1>${g.complete?'Bravo!':'Colorează tot'}</h1></div><div class="maze-meta"><strong id="maze-moves">${g.moves}</strong><span>mutări</span></div></section>
  <div class="progress-label"><span id="maze-paint-count">${g.painted.length} / ${b.total} celule</span><strong id="maze-progress-percent">${percent}%</strong></div><div class="progress"><div id="maze-progress-fill" style="width:${percent}%"></div></div>
- <div class="maze-board-wrap"><div id="maze-board" class="maze-board" style="--cols:${b.cols};--rows:${b.rows}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}<div id="maze-player" class="maze-player" style="${mazePlayerVariables(b,g.position)}" aria-hidden="true"></div></div></div>
+ <div class="maze-zoom-bar"><span>${mazeZoom===1?'Harta completa':'Urmarire marita a bilei'}</span><button class="maze-zoom-btn" aria-pressed="${mazeZoom!==1}" data-action="maze-zoom">${mazeZoom===1?'&#x2295; Mareste 1.45&times;':'&#x2296; Harta completa'}</button></div>
+ <div class="maze-board-wrap"><div class="maze-viewport" style="--cols:${b.cols};--rows:${b.rows}"><div id="maze-board" class="maze-board" style="--cols:${b.cols};--rows:${b.rows};--zoom:${mazeZoom};--camera-x:${camera.x};--camera-y:${camera.y}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}<div id="maze-player" class="maze-player" style="${mazePlayerVariables(b,g.position)}" aria-hidden="true"></div></div></div></div>
  ${g.complete?`<div class="result-banner"><div class="celebration">✦</div><div><h2>Nivel completat!</h2><p>Ai colorat toate celulele în ${g.moves} mutări.</p></div></div><button class="primary-btn full" data-action="maze-next">Următorul nivel →</button>`:`<div class="maze-controls"><div class="direction-pad"><span></span><button aria-label="Sus" data-action="maze-move" data-dir="0">↑</button><span></span><button aria-label="Stânga" data-action="maze-move" data-dir="3">←</button><span class="pad-center">◇</span><button aria-label="Dreapta" data-action="maze-move" data-dir="1">→</button><span></span><button aria-label="Jos" data-action="maze-move" data-dir="2">↓</button><span></span></div><div class="maze-tools"><button class="secondary-btn" data-action="maze-undo" ${!g.history.length?'disabled':''}>↶ Înapoi o mutare</button><button class="secondary-btn" data-action="maze-reset">↻ Reia nivelul</button></div></div><p class="hint">Glisează pe hartă sau folosește săgețile. Te oprești numai la zid.</p>`}
  <div class="small-note">Hartă ${b.cols} × ${b.rows} · ${b.stopCount} poziții de oprire</div>`;
 }
@@ -116,7 +138,7 @@ function renderBattle(){const b=activeBattle();return b.phase==='setup'?renderSe
 function render(){
  fleetDrag=null;
  if(mazeAnimating)cancelMazeMotion();
- app.className=view==='battle'&&activeBattle()?.phase==='play'?'app duel-app':'app';
+ app.className=view==='maze'?'app maze-app':view==='battle'&&activeBattle()?.phase==='play'?'app duel-app':'app';
  app.innerHTML=(view==='home'?mainHome():view==='maze'?renderMaze():renderBattle())+`<div id="toast" class="toast" role="status"></div>`;
  if(!storageOK)showToast('Stocarea locală nu este disponibilă.');
  if(view==='maze')bindSwipe();
@@ -124,13 +146,13 @@ function render(){
 function showToast(message){const el=document.querySelector('#toast');if(!el)return;el.textContent=message;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('visible'),2500);}
 function moveMaze(dir){
  if(view!=='maze'||state.maze.complete)return;
- if(mazeAnimating){queuedMazeDir=dir;return;}
+ if(mazeAnimating){if(queuedMazeDirs.length<2)queuedMazeDirs.push(dir);else queuedMazeDirs[1]=dir;return;}
  const prev=state.maze, movement=slide(mazeBoard,prev.position,dir), next=mazeMove(prev,mazeBoard,dir);
- if(next===prev)return;
+ if(next===prev){if(queuedMazeDirs.length)moveMaze(queuedMazeDirs.shift());return;}
  next.history=next.history.slice(-35);
- state.maze=next;if(next.complete)state.mazeCompleted++;save();
+ state.maze=next;if(next.complete)state.mazeCompleted++;
  const board=document.querySelector('#maze-board'),player=document.querySelector('#maze-player');
- if(!board||!player||typeof requestAnimationFrame!=='function'||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){render();return;}
+ if(!board||!player||typeof requestAnimationFrame!=='function'||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){save();render();return;}
  const cellNodes=board.querySelectorAll('.maze-cell'),painted=new Set(prev.painted);
  const palette=new Map(next.painted.map((cell,index)=>[cell,mazePaintColor(index)]));
  const count=document.querySelector('#maze-paint-count'),progress=document.querySelector('#maze-progress-percent'),fill=document.querySelector('#maze-progress-fill'),moves=document.querySelector('#maze-moves');
@@ -138,18 +160,19 @@ function moveMaze(dir){
  const undo=document.querySelector('[data-action="maze-undo"]');if(undo)undo.disabled=false;
  const fromRow=Math.floor(prev.position/mazeBoard.cols),fromCol=prev.position%mazeBoard.cols;
  const toRow=Math.floor(next.position/mazeBoard.cols),toCol=next.position%mazeBoard.cols;
- const duration=Math.min(620,Math.max(145,100+movement.path.length*24));
+ const duration=Math.min(440,Math.max(105,75+movement.path.length*17));
  let started=null,traversed=0;
  const token=++mazeMotionToken;
  mazeAnimating=true;player.classList.add('sliding');
  function step(now){
    if(token!==mazeMotionToken||view!=='maze')return;
-   if(started===null)started=now;
+   if(started===null)started=now-12;
    const t=Math.min(1,(now-started)/duration);
-   const easing=t*t*(3-2*t);
+   const easing=1-(1-t)*(1-t);
    const row=fromRow+(toRow-fromRow)*easing,col=fromCol+(toCol-fromCol)*easing;
-   player.style.setProperty('--px',`${(col+.5)*100/mazeBoard.cols}%`);
-   player.style.setProperty('--py',`${(row+.5)*100/mazeBoard.rows}%`);
+   player.style.setProperty('--tx',`${(col+.5)*100/.74-50}%`);
+   player.style.setProperty('--ty',`${(row+.5)*100/.74-50}%`);
+   setMazeCamera(board,row,col);
    const crossed=Math.min(movement.path.length,Math.floor(easing*movement.path.length+.001));
    while(traversed<crossed){
      const idx=movement.path[traversed++];
@@ -165,23 +188,37 @@ function moveMaze(dir){
    if(t<1){requestAnimationFrame(step);return;}
    mazeAnimating=false;player.classList.remove('sliding');
    board.setAttribute('aria-label',`Labirint ${mazeBoard.cols} pe ${mazeBoard.rows}, ${percent}% colorat`);
-   const pending=queuedMazeDir;queuedMazeDir=null;
-   if(next.complete)render();
-   else if(pending!==null)requestAnimationFrame(()=>moveMaze(pending));
+   if(next.complete){flushMazeSave();queuedMazeDirs=[];render();}
+   else if(queuedMazeDirs.length)moveMaze(queuedMazeDirs.shift());
  }
- requestAnimationFrame(step);
+ requestAnimationFrame(step);scheduleMazeSave();
 }
 function bindSwipe(){
- const board=document.querySelector('#maze-board');let x,y;
- board.addEventListener('pointerdown',e=>{x=e.clientX;y=e.clientY;board.setPointerCapture?.(e.pointerId)});
- board.addEventListener('pointerup',e=>{if(x===undefined)return;const dx=e.clientX-x,dy=e.clientY-y;x=y=undefined;if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;moveMaze(Math.abs(dx)>Math.abs(dy)?(dx>0?1:3):(dy>0?2:0));});
- board.addEventListener('pointercancel',()=>{x=y=undefined;});
+ const board=document.querySelector('#maze-board');let gesture=null;
+ const direction=e=>{
+   if(!gesture||gesture.id!==e.pointerId||gesture.used)return;
+   const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
+   if(Math.max(Math.abs(dx),Math.abs(dy))<10)return;
+   gesture.used=true;
+   moveMaze(Math.abs(dx)>Math.abs(dy)?(dx>0?1:3):(dy>0?2:0));
+ };
+ board.addEventListener('pointerdown',e=>{
+   if(gesture||e.isPrimary===false||e.button!==0)return;
+   gesture={id:e.pointerId,x:e.clientX,y:e.clientY,used:false};
+   board.setPointerCapture?.(e.pointerId);
+ });
+ board.addEventListener('pointermove',direction);
+ board.addEventListener('pointerup',e=>{direction(e);if(gesture?.id===e.pointerId)gesture=null;});
+ const cancel=e=>{if(gesture?.id===e.pointerId)gesture=null;};
+ board.addEventListener('pointercancel',cancel);board.addEventListener('lostpointercapture',cancel);
+ board.addEventListener('animationend',e=>{if(e.animationName==='maze-sparkle')e.target.classList.remove('fresh');});
 }
 function perform(action,el){
- if(action==='home'){view='home';render();window.scrollTo(0,0);return;}
+ if(action==='home'){flushMazeSave();view='home';render();window.scrollTo(0,0);return;}
  if(action==='open-maze'){loadMaze();window.scrollTo(0,0);return;}
  if(action==='open-mixed'){openBattle('mixed');window.scrollTo(0,0);return;}
  if(action==='maze-move'){moveMaze(Number(el.dataset.dir));return;}
+ if(action==='maze-zoom'){flushMazeSave();mazeZoom=mazeZoom===1?1.45:1;render();return;}
  if(action==='maze-undo'){state.maze=undoMaze(state.maze);save();render();return;}
  if(action==='maze-reset'){if(confirm('Reiei nivelul de la început?')){state.maze=newMazeGame(state.maze.level);save();render();}return;}
  if(action==='maze-next'){state.maze=newMazeGame(state.maze.level+1);mazeBoard=createMaze(state.maze.level);save();render();window.scrollTo(0,0);return;}
@@ -291,6 +328,8 @@ app.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(e
 app.addEventListener('change',e=>{if(e.target.matches('[data-player]')){const i=Number(e.target.dataset.player);state.players[i]=e.target.value.trim()||['Patri','Tu'][i];save();e.target.value=state.players[i];}});
 window.addEventListener('keydown',e=>{if(view==='maze'&&['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(e.key)){e.preventDefault();moveMaze(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].indexOf(e.key));}});
 window.addEventListener('online',render);window.addEventListener('offline',render);
+window.addEventListener('pagehide',flushMazeSave);
+document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='hidden')flushMazeSave();});
 if('serviceWorker' in navigator){
  const alreadyControlled=!!navigator.serviceWorker.controller;
  let refreshing=false;
