@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMaze} from '../src/maze.js';
+import {MAZE_PATTERNS,MAZE_CATEGORIES,normalizeMazeAppearance,patternPosition,rgbToHex,hexToRgb} from '../src/maze-styles.js';
+import {readFileSync} from 'node:fs';
 test('Maze reacts during a swipe, animates faster, sparkles and buffers the next move',async()=>{
-  let saved=null,clickHandler;const frames=[],events={};
+  let saved=null,clickHandler,inputHandler;const frames=[],events={};
   const createNode=()=>({textContent:'',disabled:false,style:{values:{},setProperty(k,v){this.values[k]=v;}},classList:{values:new Set(),add(...v){v.forEach(x=>this.values.add(x))},remove(v){this.values.delete(v)}}});
   const player=createNode(),count=createNode(),percent=createNode(),fill=createNode(),moves=createNode(),undo=createNode();
   const cells=Array.from({length:25*31},createNode);
   const board={...createNode(),querySelectorAll(){return cells},addEventListener(n,f){events[n]=f},setAttribute(){},setPointerCapture(){}};
-  const app={innerHTML:'',addEventListener(n,f){if(n==='click')clickHandler=f;}};
-  globalThis.document={querySelector(q){return {'#app':app,'#maze-board':board,'#maze-player':player,'#maze-paint-count':count,'#maze-progress-percent':percent,'#maze-progress-fill':fill,'#maze-moves':moves,'[data-action="maze-undo"]':undo}[q]||null;}};
+  const app={innerHTML:'',addEventListener(n,f){if(n==='click')clickHandler=f;if(n==='input')inputHandler=f;}};
+  const picker={id:'maze-color',value:'#b9a2ff'},rgb=['185','162','255'].map((value,i)=>({id:'maze-rgb-'+i,dataset:{mazeRgb:String(i)},value})),hexLabel=createNode(),apply=createNode();
+  globalThis.document={querySelector(q){return {'#app':app,'#maze-board':board,'#maze-player':player,'#maze-paint-count':count,'#maze-progress-percent':percent,'#maze-progress-fill':fill,'#maze-moves':moves,'#maze-color':picker,'#maze-rgb-0':rgb[0],'#maze-rgb-1':rgb[1],'#maze-rgb-2':rgb[2],'#maze-color-hex':hexLabel,'[data-action="maze-style-color"]':apply,'[data-action="maze-undo"]':undo}[q]||null;}};
   Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true});
   globalThis.window={addEventListener(){},scrollTo(){},matchMedia(){return {matches:false}}};
   globalThis.localStorage={getItem(){return saved},setItem(k,v){saved=v}};
@@ -44,4 +47,32 @@ test('Maze reacts during a swipe, animates faster, sparkles and buffers the next
   events.animationend({animationName:'maze-sparkle',target:painted[0]});assert.equal(painted[0].classList.values.has('fresh'),false,'sparkle is cleaned up');
   click('maze-zoom');assert.match(app.innerHTML,/--zoom:1.45/);assert.match(app.innerHTML,/aria-pressed="true"/);assert.equal(JSON.parse(saved).maze.moves,2,'zoom flushes local progress');
   click('maze-zoom');assert.match(app.innerHTML,/--zoom:1;/);assert.equal(JSON.parse(saved).maze.moves,2);
+  const progressBeforeAppearance=JSON.parse(saved).maze;
+  click('maze-style-open');assert.match(app.innerHTML,/Aspectul traseului/);assert.match(app.innerHTML,/maze-rgb-0/);
+  rgb[0].value='23';rgb[1].value='48';rgb[2].value='173';inputHandler({target:rgb[0]});
+  assert.equal(picker.value,'#1730ad');assert.equal(hexLabel.textContent,'#1730AD');
+  rgb[2].value='256';inputHandler({target:rgb[2]});assert.equal(apply.disabled,true);
+  rgb[2].value='173';inputHandler({target:rgb[2]});assert.equal(apply.disabled,false);
+  click('maze-style-color');assert.equal(JSON.parse(saved).mazeAppearance.color,'#1730ad');assert.match(app.innerHTML,/data-paint-mode="solid"/);
+  click('maze-style-open');click('maze-style-category',{category:'animals'});assert.match(app.innerHTML,/Capibara/);assert.doesNotMatch(app.innerHTML,/data-pattern="donut"/);
+  click('maze-style-pattern',{pattern:'capybara'});assert.equal(JSON.parse(saved).mazeAppearance.pattern,'capybara');assert.match(app.innerHTML,/data-paint-mode="pattern"/);
+  assert.deepEqual(JSON.parse(saved).maze,progressBeforeAppearance,'changing appearance cannot change progress');
+  click('home');click('open-maze');assert.match(app.innerHTML,/data-paint-mode="pattern"/);
+  click('maze-style-open');click('maze-style-category',{category:'colors'});click('maze-style-rainbow');assert.match(app.innerHTML,/data-paint-mode="rainbow"/);
+
+});
+
+test('Pattern gallery is complete, unique, bundled with the offline PWA and safe to restore',()=>{
+  assert.equal(MAZE_PATTERNS.length,65);
+  assert.equal(new Set(MAZE_PATTERNS.map(x=>x.id)).size,65);
+  for(const [category] of MAZE_CATEGORIES.slice(1))assert.ok(MAZE_PATTERNS.filter(x=>x.category===category).length>=15);
+  for(const pattern of MAZE_PATTERNS){
+    const [x,y]=patternPosition(pattern.id).split(' ').map(parseFloat);
+    assert.ok(x>=0&&x<=100&&y>=0&&y<=100);
+  }
+  assert.deepEqual(normalizeMazeAppearance({mode:'unknown',color:'invalid',pattern:'unknown'}),normalizeMazeAppearance());
+  assert.equal(rgbToHex([0,255,1]),'#00ff01');assert.deepEqual(hexToRgb('#00ff01'),[0,255,1]);assert.equal(rgbToHex([0,256,1]),null);
+  const png=readFileSync(new URL('../assets/maze-patterns.png',import.meta.url));
+  assert.equal(png.readUInt32BE(16),512);assert.equal(png.readUInt32BE(20),576);
+  const cache=readFileSync(new URL('../sw.js',import.meta.url),'utf8');assert.match(cache,/maze-patterns\.png/);assert.match(cache,/maze-styles\.js/);
 });

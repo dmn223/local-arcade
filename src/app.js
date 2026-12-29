@@ -1,11 +1,14 @@
 import {createMaze,newMazeGame,mazeMove,undoMaze,slide} from './maze.js';
 import {CONFIGS,SIZE,pieceCells,canPlace,place,dragAnchor,autoPlace,newBattle,prepareDuel,shoot,destroyedPieces} from './fleet.js';
 import {readState,writeState} from './storage.js';
+import {MAZE_CATEGORIES,MAZE_PATTERNS,MAZE_SWATCHES,normalizeMazeAppearance,patternPosition,appearanceStyle,appearanceName,hexToRgb,rgbToHex,validColor,patternById} from './maze-styles.js';
 
 const app=document.querySelector('#app');
 let state=readState(), view='home', battleMode=null, mazeBoard=null, storageOK=true, toastTimer;
 let mazeAnimating=false, queuedMazeDirs=[], mazeMotionToken=0, mazeZoom=1, mazeSaveTimer=null;
 let fleetDrag=null, suppressFleetClickUntil=0;
+state.mazeAppearance=normalizeMazeAppearance(state.mazeAppearance);
+let mazeStyleOpen=false, mazeStyleCategory='colors', mazeDraftColor=state.mazeAppearance.color;
 const mazePaintColor=index=>`hsl(${(278+index*4.7)%360}, 82%, 64%)`;
 // Measure the centre in board-relative coordinates, including CSS grid gaps.
 function mazePlayerCenter(board,row,col){
@@ -58,17 +61,57 @@ function loadMaze(){
  mazeBoard=createMaze(state.maze.level);save();
  view='maze';render();
 }
+
+function mazeStylePreview(a,extra=''){
+ const kind=a.mode==='pattern'?'pattern':a.mode==='solid'?'solid':'rainbow';
+ return `<span class="maze-style-preview ${kind} ${extra}" style="${appearanceStyle(a)}" aria-hidden="true"></span>`;
+}
+function mazeStylePanel(){
+ if(!mazeStyleOpen)return '';
+ const appearance=state.mazeAppearance,rgb=hexToRgb(mazeDraftColor),active=mazeStyleCategory;
+ return `<div class="maze-style-overlay"><button class="maze-style-backdrop" data-action="maze-style-close" aria-label="Închide selectorul"></button>
+ <section class="maze-style-sheet" role="dialog" aria-modal="true" aria-labelledby="maze-style-title">
+ <div class="maze-style-head"><div><h2 id="maze-style-title">Aspectul traseului</h2><p>Alege o culoare sau un model.</p></div><button class="maze-style-close" data-action="maze-style-close" aria-label="Închide">✕</button></div>
+ <div class="maze-style-tabs" role="group" aria-label="Categorii">${MAZE_CATEGORIES.map(([id,label])=>`<button data-action="maze-style-category" data-category="${id}" aria-pressed="${active===id}">${label}</button>`).join('')}</div>
+ <div class="maze-style-body">${active==='colors'?`<div class="maze-rainbow-row"><div>${mazeStylePreview({...appearance,mode:'rainbow'})}<span><strong>Multicolor</strong><small>Paleta originală</small></span></div><button class="maze-style-use" data-action="maze-style-rainbow" aria-pressed="${appearance.mode==='rainbow'}">${appearance.mode==='rainbow'?'✓ Activ':'Alege'}</button></div>
+ <div class="maze-color-custom"><div class="maze-color-top"><label for="maze-color">Culoare personalizată</label><span id="maze-color-hex">${mazeDraftColor.toUpperCase()}</span></div>
+ <div class="maze-color-picker"><label class="maze-color-native" aria-label="Alege orice culoare"><input type="color" id="maze-color" value="${mazeDraftColor}"></label>
+ <div class="maze-rgb-fields">${['R','G','B'].map((key,i)=>`<label>${key}<input id="maze-rgb-${i}" data-maze-rgb="${i}" type="number" inputmode="numeric" min="0" max="255" step="1" value="${rgb[i]}" aria-label="${key} (0–255)"></label>`).join('')}</div></div>
+ <button class="primary-btn maze-apply-color" data-action="maze-style-color">Aplică culoarea</button></div>
+ <div class="maze-style-small-label">Culori rapide</div><div class="maze-swatches">${MAZE_SWATCHES.map(color=>`<button data-action="maze-style-swatch" data-color="${color}" aria-label="Culoare ${color}" aria-pressed="${appearance.mode==='solid'&&appearance.color===color}" style="--swatch:${color}">${appearance.mode==='solid'&&appearance.color===color?'✓':''}</button>`).join('')}</div>`:
+ `<div class="maze-pattern-grid">${MAZE_PATTERNS.filter(p=>p.category===active).map(p=>`<button class="maze-pattern-card" data-action="maze-style-pattern" data-pattern="${p.id}" aria-pressed="${appearance.mode==='pattern'&&appearance.pattern===p.id}" aria-label="${p.name}"><span class="maze-style-preview pattern" style="--maze-pattern-pos:${patternPosition(p.id)}"></span><span>${p.name}</span>${appearance.mode==='pattern'&&appearance.pattern===p.id?'<b>✓</b>':''}</button>`).join('')}</div>`}
+ </div></section></div>`;
+}
+function selectMazeAppearance(value){
+ state.mazeAppearance=normalizeMazeAppearance({...state.mazeAppearance,...value});
+ mazeStyleOpen=false;save();render();document.querySelector('.maze-style-trigger')?.focus?.({preventScroll:true});
+}
+function updateMazeColorDraft(target){
+ if(!mazeStyleOpen)return;
+ const picker=document.querySelector('#maze-color'), inputs=[0,1,2].map(i=>document.querySelector('#maze-rgb-'+i));
+ if(!picker||inputs.some(x=>!x))return;
+ if(target.id==='maze-color'&&validColor(target.value)){
+  mazeDraftColor=target.value.toLowerCase();hexToRgb(mazeDraftColor).forEach((value,i)=>inputs[i].value=value);
+ }else if(target.dataset?.mazeRgb!==undefined){
+  const hex=rgbToHex(inputs.map(x=>x.value));
+  if(!hex){const apply=document.querySelector('[data-action="maze-style-color"]');if(apply)apply.disabled=true;return;}
+  mazeDraftColor=hex;picker.value=hex;
+ }else return;
+ const hexLabel=document.querySelector('#maze-color-hex');if(hexLabel)hexLabel.textContent=mazeDraftColor.toUpperCase();
+ const apply=document.querySelector('[data-action="maze-style-color"]');if(apply)apply.disabled=false;
+}
+
 function renderMaze(){
- const g=state.maze,b=mazeBoard;
+ const g=state.maze,b=mazeBoard,appearance=state.mazeAppearance;
  const camera=mazeCameraVariables(b,Math.floor(g.position/b.cols),g.position%b.cols);
  const painted=new Map(g.painted.map((cell,index)=>[cell,mazePaintColor(index)])), percent=Math.round(g.painted.length/b.total*100);
  const cells=b.walls.map((wall,i)=>`<div class="maze-cell${wall?' wall':painted.has(i)?' painted':''}"${painted.has(i)?` style="--paint:${painted.get(i)}"`:''}></div>`).join('');
  return topBar('Maze',true)+`<section class="game-heading"><div><div class="eyebrow">NIVEL ${g.level} · FOARTE DIFICIL</div><h1>${g.complete?'Bravo!':'Colorează tot'}</h1></div><div class="maze-meta"><strong id="maze-moves">${g.moves}</strong><span>mutări</span></div></section>
  <div class="progress-label"><span id="maze-paint-count">${g.painted.length} / ${b.total} celule</span><strong id="maze-progress-percent">${percent}%</strong></div><div class="progress"><div id="maze-progress-fill" style="width:${percent}%"></div></div>
- <div class="maze-zoom-bar"><span>${mazeZoom===1?'Harta completa':'Urmarire marita a bilei'}</span><button class="maze-zoom-btn" aria-pressed="${mazeZoom!==1}" data-action="maze-zoom">${mazeZoom===1?'&#x2295; Mareste 1.45&times;':'&#x2296; Harta completa'}</button></div>
- <div class="maze-board-wrap"><div class="maze-viewport" style="--cols:${b.cols};--rows:${b.rows}"><div id="maze-board" class="maze-board" style="--cols:${b.cols};--rows:${b.rows};--zoom:${mazeZoom};--camera-x:${camera.x};--camera-y:${camera.y}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}<div id="maze-player" class="maze-player" style="${mazePlayerVariables(b,g.position)}" aria-hidden="true"><i></i></div></div></div></div>
+ <div class="maze-zoom-bar"><button class="maze-style-trigger" data-action="maze-style-open" aria-haspopup="dialog">${mazeStylePreview(appearance)}<span>Aspect <small>${appearanceName(appearance)}</small></span><b>⌄</b></button><button class="maze-zoom-btn" aria-pressed="${mazeZoom!==1}" data-action="maze-zoom">${mazeZoom===1?'&#x2295; Mareste 1.45&times;':'&#x2296; Harta completa'}</button></div>
+ <div class="maze-board-wrap"><div class="maze-viewport" style="--cols:${b.cols};--rows:${b.rows}"><div id="maze-board" class="maze-board" data-paint-mode="${appearance.mode}" style="--cols:${b.cols};--rows:${b.rows};--zoom:${mazeZoom};--camera-x:${camera.x};--camera-y:${camera.y};${appearanceStyle(appearance)}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}<div id="maze-player" class="maze-player" style="${mazePlayerVariables(b,g.position)}" aria-hidden="true"><i></i></div></div></div></div>
  ${g.complete?`<div class="result-banner"><div class="celebration">✦</div><div><h2>Nivel completat!</h2><p>Ai colorat toate celulele în ${g.moves} mutări.</p></div></div><button class="primary-btn full" data-action="maze-next">Următorul nivel →</button>`:`<div class="maze-controls"><div class="direction-pad"><span></span><button aria-label="Sus" data-action="maze-move" data-dir="0">↑</button><span></span><button aria-label="Stânga" data-action="maze-move" data-dir="3">←</button><span class="pad-center">◇</span><button aria-label="Dreapta" data-action="maze-move" data-dir="1">→</button><span></span><button aria-label="Jos" data-action="maze-move" data-dir="2">↓</button><span></span></div><div class="maze-tools"><button class="secondary-btn" data-action="maze-undo" ${!g.history.length?'disabled':''}>↶ Înapoi o mutare</button><button class="secondary-btn" data-action="maze-reset">↻ Reia nivelul</button></div></div><p class="hint">Glisează pe hartă sau folosește săgețile. Te oprești numai la zid.</p>`}
- <div class="small-note">Hartă ${b.cols} × ${b.rows} · ${b.stopCount} poziții de oprire</div>`;
+ <div class="small-note">Hartă ${b.cols} × ${b.rows} · ${b.stopCount} poziții de oprire</div>${mazeStylePanel()}`;
 }
 function activeBattle(){return state.battles[battleMode];}
 function openBattle(mode){battleMode=mode; if(!state.battles[mode])state.battles[mode]=newBattle(mode,[...state.players]);prepareDuel(state.battles[mode]);save();view='battle';render();}
@@ -150,7 +193,7 @@ function render(){
 }
 function showToast(message){const el=document.querySelector('#toast');if(!el)return;el.textContent=message;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('visible'),2500);}
 function moveMaze(dir){
- if(view!=='maze'||state.maze.complete)return;
+ if(view!=='maze'||state.maze.complete||mazeStyleOpen)return;
  if(mazeAnimating){if(queuedMazeDirs.length<2)queuedMazeDirs.push(dir);else queuedMazeDirs[1]=dir;return;}
  const prev=state.maze, movement=slide(mazeBoard,prev.position,dir), next=mazeMove(prev,mazeBoard,dir);
  if(next===prev){if(queuedMazeDirs.length)moveMaze(queuedMazeDirs.shift());return;}
@@ -218,7 +261,14 @@ function bindSwipe(){
  board.addEventListener('animationend',e=>{if(e.animationName==='maze-sparkle')e.target.classList.remove('fresh');});
 }
 function perform(action,el){
- if(action==='home'){flushMazeSave();view='home';render();window.scrollTo(0,0);return;}
+ if(action==='maze-style-open'){flushMazeSave();mazeStyleOpen=true;mazeDraftColor=state.mazeAppearance.color;mazeStyleCategory=state.mazeAppearance.mode==='pattern'?(patternById(state.mazeAppearance.pattern)?.category||'colors'):'colors';render();document.querySelector('.maze-style-close')?.focus?.({preventScroll:true});return;}
+ if(action==='maze-style-close'){mazeStyleOpen=false;render();document.querySelector('.maze-style-trigger')?.focus?.({preventScroll:true});return;}
+ if(action==='maze-style-category'){if(MAZE_CATEGORIES.some(([id])=>id===el.dataset.category)){mazeStyleCategory=el.dataset.category;render();}return;}
+ if(action==='maze-style-pattern'){if(patternById(el.dataset.pattern))selectMazeAppearance({mode:'pattern',pattern:el.dataset.pattern});return;}
+ if(action==='maze-style-rainbow'){selectMazeAppearance({mode:'rainbow'});return;}
+ if(action==='maze-style-swatch'){if(validColor(el.dataset.color))selectMazeAppearance({mode:'solid',color:el.dataset.color});return;}
+ if(action==='maze-style-color'){selectMazeAppearance({mode:'solid',color:mazeDraftColor});return;}
+ if(action==='home'){flushMazeSave();mazeStyleOpen=false;view='home';render();window.scrollTo(0,0);return;}
  if(action==='open-maze'){loadMaze();window.scrollTo(0,0);return;}
  if(action==='open-mixed'){openBattle('mixed');window.scrollTo(0,0);return;}
  if(action==='maze-move'){moveMaze(Number(el.dataset.dir));return;}
@@ -329,8 +379,9 @@ app.addEventListener('pointerup',e=>{
 });
 app.addEventListener('pointercancel',e=>{if(fleetDrag?.id===e.pointerId){const moved=fleetDrag.moved;fleetDrag=null;if(moved)render();}});
 app.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(el&&!el.disabled&&el.dataset.action){if(Date.now()<suppressFleetClickUntil&&['select-piece','select-placement'].includes(el.dataset.action))return;perform(el.dataset.action,el)}});
-app.addEventListener('change',e=>{if(e.target.matches('[data-player]')){const i=Number(e.target.dataset.player);state.players[i]=e.target.value.trim()||['Patri','Tu'][i];save();e.target.value=state.players[i];}});
-window.addEventListener('keydown',e=>{if(view==='maze'&&['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(e.key)){e.preventDefault();moveMaze(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].indexOf(e.key));}});
+app.addEventListener('input',e=>{if(e.target.id==='maze-color'||e.target.dataset?.mazeRgb!==undefined)updateMazeColorDraft(e.target);});
+app.addEventListener('change',e=>{if(e.target.id==='maze-color'||e.target.dataset?.mazeRgb!==undefined){updateMazeColorDraft(e.target);return;}if(e.target.matches('[data-player]')){const i=Number(e.target.dataset.player);state.players[i]=e.target.value.trim()||['Patri','Tu'][i];save();e.target.value=state.players[i];}});
+window.addEventListener('keydown',e=>{if(mazeStyleOpen){if(e.key==='Escape'){mazeStyleOpen=false;render();}return;}if(view==='maze'&&['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(e.key)){e.preventDefault();moveMaze(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].indexOf(e.key));}});
 window.addEventListener('online',render);window.addEventListener('offline',render);
 window.addEventListener('pagehide',flushMazeSave);
 document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='hidden')flushMazeSave();});
