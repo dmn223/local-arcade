@@ -1,9 +1,16 @@
-import {createMaze,newMazeGame,mazeMove,undoMaze} from './maze.js';
+import {createMaze,newMazeGame,mazeMove,undoMaze,slide} from './maze.js';
 import {CONFIGS,SIZE,pieceCells,canPlace,place,autoPlace,newBattle,shoot,destroyedPieces} from './fleet.js';
 import {readState,writeState} from './storage.js';
 
 const app=document.querySelector('#app');
 let state=readState(), view='home', battleMode=null, mazeBoard=null, storageOK=true, toastTimer;
+let mazeAnimating=false, queuedMazeDir=null, mazeMotionToken=0;
+const mazePaintColor=index=>`hsl(${(278+index*4.7)%360}, 82%, 64%)`;
+function mazePlayerVariables(board,position){
+  const row=Math.floor(position/board.cols),col=position%board.cols;
+  return `--px:${(col+.5)*100/board.cols}%;--py:${(row+.5)*100/board.rows}%`;
+}
+function cancelMazeMotion(){mazeMotionToken++;mazeAnimating=false;queuedMazeDir=null;}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function save(){storageOK=writeState(state);}
 function icon(name){return ({back:'←',maze:'◇',planes:'✈',ships:'⚓',offline:'●',up:'↑',right:'→',down:'↓',left:'←',rotate:'↻',undo:'↶',home:'⌂'})[name]||'';}
@@ -28,11 +35,11 @@ function loadMaze(){
 }
 function renderMaze(){
  const g=state.maze,b=mazeBoard;
- const painted=new Set(g.painted), percent=Math.round(g.painted.length/b.total*100);
- const cells=b.walls.map((wall,i)=>`<div class="maze-cell${wall?' wall':painted.has(i)?' painted':''}${i===g.position?' current':''}"></div>`).join('');
- return topBar('Maze',true)+`<section class="game-heading"><div><div class="eyebrow">NIVEL ${g.level} · FOARTE DIFICIL</div><h1>${g.complete?'Bravo!':'Colorează tot'}</h1></div><div class="maze-meta"><strong>${g.moves}</strong><span>mutări</span></div></section>
- <div class="progress-label"><span>${g.painted.length} / ${b.total} celule</span><strong>${percent}%</strong></div><div class="progress"><div style="width:${percent}%"></div></div>
- <div class="maze-board-wrap"><div id="maze-board" class="maze-board" style="--cols:${b.cols};--rows:${b.rows}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}</div></div>
+ const painted=new Map(g.painted.map((cell,index)=>[cell,mazePaintColor(index)])), percent=Math.round(g.painted.length/b.total*100);
+ const cells=b.walls.map((wall,i)=>`<div class="maze-cell${wall?' wall':painted.has(i)?' painted':''}"${painted.has(i)?` style="--paint:${painted.get(i)}"`:''}></div>`).join('');
+ return topBar('Maze',true)+`<section class="game-heading"><div><div class="eyebrow">NIVEL ${g.level} · FOARTE DIFICIL</div><h1>${g.complete?'Bravo!':'Colorează tot'}</h1></div><div class="maze-meta"><strong id="maze-moves">${g.moves}</strong><span>mutări</span></div></section>
+ <div class="progress-label"><span id="maze-paint-count">${g.painted.length} / ${b.total} celule</span><strong id="maze-progress-percent">${percent}%</strong></div><div class="progress"><div id="maze-progress-fill" style="width:${percent}%"></div></div>
+ <div class="maze-board-wrap"><div id="maze-board" class="maze-board" style="--cols:${b.cols};--rows:${b.rows}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}<div id="maze-player" class="maze-player" style="${mazePlayerVariables(b,g.position)}" aria-hidden="true"></div></div></div>
  ${g.complete?`<div class="result-banner"><div class="celebration">✦</div><div><h2>Nivel completat!</h2><p>Ai colorat toate celulele în ${g.moves} mutări.</p></div></div><button class="primary-btn full" data-action="maze-next">Următorul nivel →</button>`:`<div class="maze-controls"><div class="direction-pad"><span></span><button aria-label="Sus" data-action="maze-move" data-dir="0">↑</button><span></span><button aria-label="Stânga" data-action="maze-move" data-dir="3">←</button><span class="pad-center">◇</span><button aria-label="Dreapta" data-action="maze-move" data-dir="1">→</button><span></span><button aria-label="Jos" data-action="maze-move" data-dir="2">↓</button><span></span></div><div class="maze-tools"><button class="secondary-btn" data-action="maze-undo" ${!g.history.length?'disabled':''}>↶ Înapoi o mutare</button><button class="secondary-btn" data-action="maze-reset">↻ Reia nivelul</button></div></div><p class="hint">Glisează pe hartă sau folosește săgețile. Te oprești numai la zid.</p>`}
  <div class="small-note">Hartă ${b.cols} × ${b.rows} · ${b.stopCount} poziții de oprire</div>`;
 }
@@ -87,14 +94,61 @@ function renderFinished(b){
 }
 function renderBattle(){const b=activeBattle();return b.phase==='setup'?renderSetup(b):b.phase==='handoff'?handoff(b):b.phase==='finished'?renderFinished(b):renderPlay(b);}
 function render(){
+ if(mazeAnimating)cancelMazeMotion();
  app.innerHTML=(view==='home'?mainHome():view==='maze'?renderMaze():renderBattle())+`<div id="toast" class="toast" role="status"></div>`;
  if(!storageOK)showToast('Stocarea locală nu este disponibilă.');
  if(view==='maze')bindSwipe();
 }
 function showToast(message){const el=document.querySelector('#toast');if(!el)return;el.textContent=message;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('visible'),2500);}
-function moveMaze(dir){if(view!=='maze'||state.maze.complete)return;const prev=state.maze, next=mazeMove(prev,mazeBoard,dir);if(next===prev)return;
+function moveMaze(dir){
+ if(view!=='maze'||state.maze.complete)return;
+ if(mazeAnimating){queuedMazeDir=dir;return;}
+ const prev=state.maze, movement=slide(mazeBoard,prev.position,dir), next=mazeMove(prev,mazeBoard,dir);
+ if(next===prev)return;
  next.history=next.history.slice(-35);
- state.maze=next;if(next.complete)state.mazeCompleted++;save();render();}
+ state.maze=next;if(next.complete)state.mazeCompleted++;save();
+ const board=document.querySelector('#maze-board'),player=document.querySelector('#maze-player');
+ if(!board||!player||typeof requestAnimationFrame!=='function'||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){render();return;}
+ const cellNodes=board.querySelectorAll('.maze-cell'),painted=new Set(prev.painted);
+ const palette=new Map(next.painted.map((cell,index)=>[cell,mazePaintColor(index)]));
+ const count=document.querySelector('#maze-paint-count'),progress=document.querySelector('#maze-progress-percent'),fill=document.querySelector('#maze-progress-fill'),moves=document.querySelector('#maze-moves');
+ if(moves)moves.textContent=next.moves;
+ const undo=document.querySelector('[data-action="maze-undo"]');if(undo)undo.disabled=false;
+ const fromRow=Math.floor(prev.position/mazeBoard.cols),fromCol=prev.position%mazeBoard.cols;
+ const toRow=Math.floor(next.position/mazeBoard.cols),toCol=next.position%mazeBoard.cols;
+ const duration=Math.min(620,Math.max(145,100+movement.path.length*24));
+ let started=null,traversed=0;
+ const token=++mazeMotionToken;
+ mazeAnimating=true;player.classList.add('sliding');
+ function step(now){
+   if(token!==mazeMotionToken||view!=='maze')return;
+   if(started===null)started=now;
+   const t=Math.min(1,(now-started)/duration);
+   const easing=t*t*(3-2*t);
+   const row=fromRow+(toRow-fromRow)*easing,col=fromCol+(toCol-fromCol)*easing;
+   player.style.setProperty('--px',`${(col+.5)*100/mazeBoard.cols}%`);
+   player.style.setProperty('--py',`${(row+.5)*100/mazeBoard.rows}%`);
+   const crossed=Math.min(movement.path.length,Math.floor(easing*movement.path.length+.001));
+   while(traversed<crossed){
+     const idx=movement.path[traversed++];
+     if(painted.has(idx))continue;
+     painted.add(idx);
+     const cell=cellNodes[idx];
+     if(cell){cell.style.setProperty('--paint',palette.get(idx));cell.classList.add('painted','fresh');}
+   }
+   const percent=Math.round(painted.size/mazeBoard.total*100);
+   if(count)count.textContent=`${painted.size} / ${mazeBoard.total} celule`;
+   if(progress)progress.textContent=`${percent}%`;
+   if(fill)fill.style.width=`${percent}%`;
+   if(t<1){requestAnimationFrame(step);return;}
+   mazeAnimating=false;player.classList.remove('sliding');
+   board.setAttribute('aria-label',`Labirint ${mazeBoard.cols} pe ${mazeBoard.rows}, ${percent}% colorat`);
+   const pending=queuedMazeDir;queuedMazeDir=null;
+   if(next.complete)render();
+   else if(pending!==null)requestAnimationFrame(()=>moveMaze(pending));
+ }
+ requestAnimationFrame(step);
+}
 function bindSwipe(){
  const board=document.querySelector('#maze-board');let x,y;
  board.addEventListener('pointerdown',e=>{x=e.clientX;y=e.clientY;board.setPointerCapture?.(e.pointerId)});
@@ -127,7 +181,12 @@ app.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(e
 app.addEventListener('change',e=>{if(e.target.matches('[data-player]')){const i=Number(e.target.dataset.player);state.players[i]=e.target.value.trim()||['Patri','Tu'][i];save();e.target.value=state.players[i];}});
 window.addEventListener('keydown',e=>{if(view==='maze'&&['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(e.key)){e.preventDefault();moveMaze(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].indexOf(e.key));}});
 window.addEventListener('online',render);window.addEventListener('offline',render);
-if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+if('serviceWorker' in navigator){
+ const alreadyControlled=!!navigator.serviceWorker.controller;
+ let refreshing=false;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(alreadyControlled&&!refreshing){refreshing=true;window.location.reload();}});
+ window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').then(registration=>registration.update()).catch(()=>{}));
+}
 render();
 
 
