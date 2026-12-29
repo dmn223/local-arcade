@@ -1,5 +1,5 @@
 import {createMaze,newMazeGame,mazeMove,undoMaze,slide} from './maze.js';
-import {CONFIGS,SIZE,pieceCells,canPlace,place,dragAnchor,autoPlace,newBattle,shoot,destroyedPieces} from './fleet.js';
+import {CONFIGS,SIZE,pieceCells,canPlace,place,dragAnchor,autoPlace,newBattle,prepareDuel,shoot,destroyedPieces} from './fleet.js';
 import {readState,writeState} from './storage.js';
 
 const app=document.querySelector('#app');
@@ -44,10 +44,10 @@ function renderMaze(){
  <div class="small-note">Hartă ${b.cols} × ${b.rows} · ${b.stopCount} poziții de oprire</div>`;
 }
 function activeBattle(){return state.battles[battleMode];}
-function openBattle(mode){battleMode=mode; if(!state.battles[mode])state.battles[mode]=newBattle(mode,[...state.players]);save();view='battle';render();}
+function openBattle(mode){battleMode=mode; if(!state.battles[mode])state.battles[mode]=newBattle(mode,[...state.players]);prepareDuel(state.battles[mode]);save();view='battle';render();}
 function boardHTML(cells,opts={}){
  const labels='ABCDEFGHIJKL';
- return `<div ${opts.setup?'id="setup-grid"':''} class="fleet-grid${opts.setup?' setup-grid':''}" style="--fleet-size:${SIZE}" aria-label="${opts.label||'Tabla de joc'}"><span></span>${Array.from({length:SIZE},(_,c)=>`<span class="coord">${c+1}</span>`).join('')}${Array.from({length:SIZE},(_,r)=>`<span class="coord">${labels[r]}</span>${Array.from({length:SIZE},(_,c)=>{let i=r*SIZE+c,v=cells[i]||{};return `<button class="fleet-cell ${v.cls||''}" data-cell="${i}" ${v.pieceIndex!==undefined?`data-piece="${v.pieceIndex}"`:''} data-action="${opts.action||''}" ${v.disabled?'disabled':''} aria-label="${labels[r]}${c+1}${v.label?', '+v.label:''}">${v.text||''}</button>`;}).join('')}`).join('')}</div>`;
+ return `<div ${opts.setup?'id="setup-grid"':''} class="fleet-grid${opts.setup?' setup-grid':''}" style="--fleet-size:${SIZE}" aria-label="${opts.label||'Tabla de joc'}"><span></span>${Array.from({length:SIZE},(_,c)=>`<span class="coord">${c+1}</span>`).join('')}${Array.from({length:SIZE},(_,r)=>`<span class="coord">${labels[r]}</span>${Array.from({length:SIZE},(_,c)=>{let i=r*SIZE+c,v=cells[i]||{};return `<button class="fleet-cell ${v.cls||''}" data-cell="${i}" ${opts.attacker!==undefined?`data-attacker="${opts.attacker}"`:""} ${v.pieceIndex!==undefined?`data-piece="${v.pieceIndex}"`:''} data-action="${opts.action||''}" ${v.disabled?'disabled':''} aria-label="${labels[r]}${c+1}${v.label?', '+v.label:''}">${v.text||''}</button>`;}).join('')}`).join('')}</div>`;
 }
 function pickPiece(b,index){
  if(!Number.isInteger(index)||!CONFIGS[b.mode].pieces[index])return;
@@ -85,28 +85,29 @@ function renderSetup(b){
  <div class="board-shell setup-shell">${boardHTML(cells,{action:'select-placement',setup:true,label:'Tabla ta secreta, 12 pe 12'})}</div>
  <div class="placement-bar"><div><div class="eyebrow">PIESA SELECTATA</div><strong>${selected.name}</strong><span class="selected-tip">${selectedPlaced?'Trage sau atinge o celula libera.':'Trage din paleta sau atinge tabla.'}</span></div><button class="secondary-btn compact" data-action="rotate">&#8635; Roteste</button></div>
  <div class="setup-actions"><button class="secondary-btn" data-action="undo-placement" ${!selectedPlaced?'disabled':''}>Elimina piesa</button><button class="secondary-btn" data-action="auto-place">Amplasare aleatorie</button></div>
- <button class="primary-btn full" data-action="setup-ready" ${full?'':'disabled'}>${full?'Gata, preda telefonul &rarr;':'Amplaseaza toate piesele'}</button>
+ <button class="primary-btn full" data-action="setup-ready" ${full?'':'disabled'}>${full?(b.setupPlayer===0?'Gata, preda telefonul &rarr;':'Incepe batalia &rarr;'):'Amplaseaza toate piesele'}</button>
  <p class="hint" id="drag-feedback">Piesele nu se pot suprapune. Marcam cabina avionului cu &#9670;; barca se scufunda doar dupa toate loviturile.</p>`;
 }
-function renderPlay(b){
- const cfg=CONFIGS[b.mode], opponent=1-b.turn, shots=b.shots[b.turn], destroyed=destroyedPieces(b.mode,b.placements[opponent],shots);
- const sunkCells=new Set(destroyed.flatMap(p=>p.cells));
+function duelBoard(b,attacker){
+ const cfg=CONFIGS[b.mode], opponent=1-attacker, shots=b.shots[attacker], destroyed=destroyedPieces(b.mode,b.placements[opponent],shots);
+ const sunkCells=new Set(destroyed.flatMap(p=>p.cells)),active=b.turn===attacker;
  const cells=Array.from({length:SIZE*SIZE},(_,i)=>{
-   const hit=shots[i], sunk=sunkCells.has(i);
-   const disabled=!!b.pending||!!hit||sunk;
+   const hit=shots[i], sunk=sunkCells.has(i), disabled=!active||!!hit||sunk;
    if(sunk)return {cls:'sunk',text:hit==='head'?'&#9670;':'&times;',label:'distrus',disabled};
    if(hit==='miss')return {cls:'miss',text:'&middot;',label:'ratare',disabled};
    if(hit==='hit')return {cls:'hit',text:'&bull;',label:'lovitura',disabled};
    return {disabled};
  });
  const planes=destroyed.filter(p=>cfg.pieces[p.pieceIndex].type==='plane').length, ships=destroyed.length-planes;
- return topBar(cfg.label,true)+`<section class="game-heading"><div><div class="eyebrow">ATACA &middot; TURA TA</div><h1>${esc(b.players[b.turn])}</h1></div><div class="maze-meta"><strong>${destroyed.length}/${cfg.pieces.length}</strong><span>distruse</span></div></section>
- <div class="battle-score"><span>&#9992; ${planes}/2 avioane</span><span>${ships}/3 barci</span></div>
- <p class="game-instruction">Tabla lui ${esc(b.players[opponent])} &middot; Alege o celula.</p>
- <div class="board-shell">${boardHTML(cells,{action:'fire',label:'Tabla de atac, 12 pe 12'})}</div>
- <div class="legend"><span><i class="legend-dot"></i> Ratare</span><span><i class="legend-hit"></i> Lovitura</span><span><i class="legend-sunk"></i> Distrus</span></div>
- ${b.pending?`<div class="shot-result ${b.pending.status==='miss'?'':'success'}"><strong>${esc(b.pending.message)}</strong></div><button class="primary-btn full" data-action="next-turn">Preda telefonul &rarr;</button>`:`<div class="turn-note">O singura lovitura pe tura.</div>`}
- <button class="text-btn" data-action="restart-battle">Incepe alta partida</button>`;
+ const last=b.lastShots?.[attacker];
+ return `<section class="duel-side ${attacker===0?'duel-top':'duel-bottom'} ${active?'is-active':'is-waiting'}" aria-label="Tabla de atac a lui ${esc(b.players[attacker])}">
+  <div class="duel-heading"><div class="duel-player"><strong>${esc(b.players[attacker])}</strong><span>${active?'RANDUL TAU':'ASTEPTA'}</span></div><div class="duel-score" aria-label="${planes} din 2 avioane si ${ships} din 3 barci distruse"><span>&#9992; ${planes}/2</span><span>&#9644; ${ships}/3</span></div></div>
+  <div class="board-shell duel-board-shell">${boardHTML(cells,{action:'fire',attacker,label:`Tabla de atac a lui ${esc(b.players[attacker])}, 12 pe 12`})}</div>
+  <div class="duel-status${last&&last.status!=='miss'?' successful':''}" aria-live="polite">${last?esc(last.message):active?'Alege o celula':'Asteapta mutarea adversarului'}</div>
+ </section>`;
+}
+function renderPlay(b){
+ return `<div class="duel-arena">${duelBoard(b,0)}<div class="duel-divider"><button class="duel-icon" data-action="home" aria-label="Inapoi la jocuri">&larr;</button><div class="duel-turn"><span aria-hidden="true">${b.turn===0?'&uarr;':'&darr;'}</span><strong>Randul lui ${esc(b.players[b.turn])}</strong></div><button class="duel-icon" data-action="restart-battle" aria-label="Incepe alta partida">&#8635;</button></div>${duelBoard(b,1)}</div>`;
 }
 function renderFinished(b){
  return topBar(CONFIGS[b.mode].label,true)+`<section class="handoff"><div class="trophy">&#127942;</div><div class="eyebrow">VICTORIE</div><h1>${esc(b.players[b.winner])} castiga!</h1><p>Ambele avioane si toate cele trei barci ale adversarului au fost distruse.</p><button class="primary-btn full" data-action="new-battle">Joaca din nou</button><button class="secondary-btn full" data-action="home">Toate jocurile</button></section>`;
@@ -115,6 +116,7 @@ function renderBattle(){const b=activeBattle();return b.phase==='setup'?renderSe
 function render(){
  fleetDrag=null;
  if(mazeAnimating)cancelMazeMotion();
+ app.className=view==='battle'&&activeBattle()?.phase==='play'?'app duel-app':'app';
  app.innerHTML=(view==='home'?mainHome():view==='maze'?renderMaze():renderBattle())+`<div id="toast" class="toast" role="status"></div>`;
  if(!storageOK)showToast('Stocarea locală nu este disponibilă.');
  if(view==='maze')bindSwipe();
@@ -210,10 +212,25 @@ function perform(action,el){
  else if(action==='auto-place'){
    if(b.phase!=='setup')return;b.placements[b.setupPlayer]=autoPlace(b.mode);pickPiece(b,0);
  }
- else if(action==='setup-ready'){if(b.phase!=='setup'||b.placements[b.setupPlayer].length!==CONFIGS[b.mode].pieces.length)return;b.phase='handoff';b.nextPlayer=b.setupPlayer===0?1:0;b.nextPhase=b.setupPlayer===0?'setup':'play';}
- else if(action==='handoff-continue'){b.phase=b.nextPhase;if(b.phase==='setup'){b.setupPlayer=b.nextPlayer;b.rotation=0;b.selectedPiece=0;}else{b.turn=b.nextPlayer;b.pending=null;}b.nextPhase=null;b.nextPlayer=null;}
- else if(action==='fire'){if(b.phase!=='play'||b.pending)return;const idx=Number(el.dataset.cell),result=shoot(b.mode,b.placements[1-b.turn],b.shots[b.turn],idx);if(!result)return;b.shots[b.turn]=result.shots;if(result.won){b.winner=b.turn;b.phase='finished';}else b.pending={message:result.message,status:result.status};}
- else if(action==='next-turn'){if(!b.pending)return;b.phase='handoff';b.nextPlayer=1-b.turn;b.nextPhase='play';}
+ else if(action==='setup-ready'){
+   if(b.phase!=='setup'||b.placements[b.setupPlayer].length!==CONFIGS[b.mode].pieces.length)return;
+   if(b.setupPlayer===0){b.phase='handoff';b.nextPlayer=1;b.nextPhase='setup';}
+   else{b.phase='play';b.turn=0;b.pending=null;b.nextPlayer=null;b.nextPhase=null;prepareDuel(b);window.scrollTo(0,0);}
+ }
+ else if(action==='handoff-continue'){
+   if(b.phase!=='handoff')return;
+   if(b.nextPhase==='play')prepareDuel(b);
+   else{b.phase='setup';b.setupPlayer=b.nextPlayer;b.rotation=0;b.selectedPiece=0;b.nextPhase=null;b.nextPlayer=null;}
+   window.scrollTo(0,0);
+ }
+ else if(action==='fire'){
+   const attacker=Number(el.dataset.attacker);
+   if(b.phase!=='play'||attacker!==b.turn)return;
+   const idx=Number(el.dataset.cell),result=shoot(b.mode,b.placements[1-attacker],b.shots[attacker],idx);if(!result)return;
+   b.shots[attacker]=result.shots;b.lastShots[attacker]={message:result.message,status:result.status};
+   if(result.won){b.winner=attacker;b.phase='finished';window.scrollTo(0,0);}
+   else b.turn=1-attacker;
+ }
  else if(action==='new-battle'||action==='restart-battle'){if(action==='restart-battle'&&!confirm('Începi o partidă nouă? Partida curentă va fi pierdută.'))return;state.battles[b.mode]=newBattle(b.mode,[...state.players]);}
  else return;
  save();render();
