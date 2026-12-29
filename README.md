@@ -5,7 +5,7 @@ Aplicație web progresivă (PWA), fără conturi și fără server de date. Toat
 ## Jocuri
 - **Maze**: hărți de 25 × 31 până la 29 × 37, generate determinist. Mișcare obligatorie în linie până la zid. Colorează toate celulele. Nivelurile își cresc dimensiunile și sunt verificabile automat: toate celulele sunt accesibile, iar fiecare poziție de oprire poate reveni la start.
 - **Avioane & Vapoare**: 2 jucatori pe acelasi telefon, tabla 12 x 12, 2 avioane si 3 barci (4, 3 si 2 celule) per jucator. Cabina doboara avionul; barcile sunt scufundate dupa ce toate celulele au fost lovite.
-- Fiecare jucator isi amplaseaza piesele pe ascuns, prin tragere cu degetul sau atingerea tablei. Piesele se pot muta si roti pana cand jucatorul confirma flota. O mutare invalida nu schimba amplasarea. Se joaca alternativ, cu un ecran neutru intre ture.
+- Fiecare jucator isi amplaseaza piesele pe ascuns, prin tragere cu degetul sau atingerea tablei. Piesele se pot muta si roti pana cand jucatorul confirma flota. O mutare invalida nu schimba amplasarea. Dupa amplasarea secreta, ambele table de atac apar simultan, orientate catre cei doi jucatori. Se joaca alternativ, fara predarea telefonului intre lovituri.
 
 ## Publicare pe GitHub Pages
 
