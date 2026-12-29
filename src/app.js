@@ -7,9 +7,14 @@ let state=readState(), view='home', battleMode=null, mazeBoard=null, storageOK=t
 let mazeAnimating=false, queuedMazeDirs=[], mazeMotionToken=0, mazeZoom=1, mazeSaveTimer=null;
 let fleetDrag=null, suppressFleetClickUntil=0;
 const mazePaintColor=index=>`hsl(${(278+index*4.7)%360}, 82%, 64%)`;
+// Measure the centre in board-relative coordinates, including CSS grid gaps.
+function mazePlayerCenter(board,row,col){
+  const x=(col+.5)/board.cols,y=(row+.5)/board.rows;
+  return {'--tx':`${x*100}%`,'--ty':`${y*100}%`,'--gx':x-.5,'--gy':y-.5};
+}
 function mazePlayerVariables(board,position){
   const row=Math.floor(position/board.cols),col=position%board.cols;
-  return `--tx:${(col+.5)*100/.74-50}%;--ty:${(row+.5)*100/.74-50}%`;
+  return Object.entries(mazePlayerCenter(board,row,col)).map(([k,v])=>`${k}:${v}`).join(';');
 }
 function mazeCameraVariables(board,row,col){
   const cap=1-1/mazeZoom;
@@ -61,7 +66,7 @@ function renderMaze(){
  return topBar('Maze',true)+`<section class="game-heading"><div><div class="eyebrow">NIVEL ${g.level} · FOARTE DIFICIL</div><h1>${g.complete?'Bravo!':'Colorează tot'}</h1></div><div class="maze-meta"><strong id="maze-moves">${g.moves}</strong><span>mutări</span></div></section>
  <div class="progress-label"><span id="maze-paint-count">${g.painted.length} / ${b.total} celule</span><strong id="maze-progress-percent">${percent}%</strong></div><div class="progress"><div id="maze-progress-fill" style="width:${percent}%"></div></div>
  <div class="maze-zoom-bar"><span>${mazeZoom===1?'Harta completa':'Urmarire marita a bilei'}</span><button class="maze-zoom-btn" aria-pressed="${mazeZoom!==1}" data-action="maze-zoom">${mazeZoom===1?'&#x2295; Mareste 1.45&times;':'&#x2296; Harta completa'}</button></div>
- <div class="maze-board-wrap"><div class="maze-viewport" style="--cols:${b.cols};--rows:${b.rows}"><div id="maze-board" class="maze-board" style="--cols:${b.cols};--rows:${b.rows};--zoom:${mazeZoom};--camera-x:${camera.x};--camera-y:${camera.y}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}<div id="maze-player" class="maze-player" style="${mazePlayerVariables(b,g.position)}" aria-hidden="true"></div></div></div></div>
+ <div class="maze-board-wrap"><div class="maze-viewport" style="--cols:${b.cols};--rows:${b.rows}"><div id="maze-board" class="maze-board" style="--cols:${b.cols};--rows:${b.rows};--zoom:${mazeZoom};--camera-x:${camera.x};--camera-y:${camera.y}" role="img" aria-label="Labirint ${b.cols} pe ${b.rows}, ${percent}% colorat">${cells}<div id="maze-player" class="maze-player" style="${mazePlayerVariables(b,g.position)}" aria-hidden="true"><i></i></div></div></div></div>
  ${g.complete?`<div class="result-banner"><div class="celebration">✦</div><div><h2>Nivel completat!</h2><p>Ai colorat toate celulele în ${g.moves} mutări.</p></div></div><button class="primary-btn full" data-action="maze-next">Următorul nivel →</button>`:`<div class="maze-controls"><div class="direction-pad"><span></span><button aria-label="Sus" data-action="maze-move" data-dir="0">↑</button><span></span><button aria-label="Stânga" data-action="maze-move" data-dir="3">←</button><span class="pad-center">◇</span><button aria-label="Dreapta" data-action="maze-move" data-dir="1">→</button><span></span><button aria-label="Jos" data-action="maze-move" data-dir="2">↓</button><span></span></div><div class="maze-tools"><button class="secondary-btn" data-action="maze-undo" ${!g.history.length?'disabled':''}>↶ Înapoi o mutare</button><button class="secondary-btn" data-action="maze-reset">↻ Reia nivelul</button></div></div><p class="hint">Glisează pe hartă sau folosește săgețile. Te oprești numai la zid.</p>`}
  <div class="small-note">Hartă ${b.cols} × ${b.rows} · ${b.stopCount} poziții de oprire</div>`;
 }
@@ -170,8 +175,7 @@ function moveMaze(dir){
    const t=Math.min(1,(now-started)/duration);
    const easing=1-(1-t)*(1-t);
    const row=fromRow+(toRow-fromRow)*easing,col=fromCol+(toCol-fromCol)*easing;
-   player.style.setProperty('--tx',`${(col+.5)*100/.74-50}%`);
-   player.style.setProperty('--ty',`${(row+.5)*100/.74-50}%`);
+   for(const [key,value] of Object.entries(mazePlayerCenter(mazeBoard,row,col)))player.style.setProperty(key,value);
    setMazeCamera(board,row,col);
    const crossed=Math.min(movement.path.length,Math.floor(easing*movement.path.length+.001));
    while(traversed<crossed){
