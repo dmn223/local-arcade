@@ -24,3 +24,20 @@ button,input{font:inherit}button{color:inherit;cursor:pointer;touch-action:manip
 @media(min-width:650px){.app{padding-top:32px}.maze-board-wrap{max-width:460px;margin-inline:auto}.board-shell{max-width:450px;margin-inline:auto}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 
+
+/* Smooth, multicolour Maze trail */
+.maze-board{position:relative;isolation:isolate}
+.maze-cell{background:#292c40;transition:background-color .12s}
+.maze-cell.wall{background:#0b0c16}
+.maze-cell.painted{background:var(--paint,#a88df6)}
+.maze-cell.fresh{animation:maze-paint-in .23s ease-out both}
+@keyframes maze-paint-in{0%{transform:scale(.84);filter:brightness(1.55)}100%{transform:scale(1);filter:brightness(1)}}
+.maze-player{position:absolute;z-index:3;left:var(--px);top:var(--py);width:calc(74% / var(--cols));height:calc(74% / var(--rows));transform:translate(-50%,-50%);background:#fffaf0;border:1px solid #fff;border-radius:28%;box-shadow:0 0 4px #fff,0 0 9px #f0c4ff,0 0 15px #e6b7ff99;pointer-events:none;will-change:left,top}
+.maze-player.sliding{box-shadow:0 0 4px #fff,0 0 9px #fff,0 0 17px #e0b6ff}
+.progress>div{background:linear-gradient(90deg,#ac98ff,#77d9f4,#71e6ad,#ffd17c,#ff98c7);transition:width .12s ease-out}
+.maze-mini i:nth-child(4n+2){background:#a187f4}
+.maze-mini i:nth-child(4n+3){background:#74d7da}
+.maze-mini i:nth-child(5n){background:#f9afcf}
+.maze-mini i:nth-child(7n){background:#ffcf80}
+.maze-mini i:nth-child(14){background:#fff1df;box-shadow:0 0 15px #f7d8a8}
+@media(prefers-reduced-motion:reduce){.maze-cell.fresh{animation:none}}
