@@ -103,7 +103,7 @@ function duelBoard(b,attacker){
  return `<section class="duel-side ${attacker===0?'duel-top':'duel-bottom'} ${active?'is-active':'is-waiting'}" aria-label="Tabla de atac a lui ${esc(b.players[attacker])}">
   <div class="duel-heading"><div class="duel-player"><strong>${esc(b.players[attacker])}</strong><span>${active?'RANDUL TAU':'ASTEPTA'}</span></div><div class="duel-score" aria-label="${planes} din 2 avioane si ${ships} din 3 barci distruse"><span>&#9992; ${planes}/2</span><span>&#9644; ${ships}/3</span></div></div>
   <div class="board-shell duel-board-shell">${boardHTML(cells,{action:'fire',attacker,label:`Tabla de atac a lui ${esc(b.players[attacker])}, 12 pe 12`})}</div>
-  <div class="duel-status${last&&last.status!=='miss'?' successful':''}" aria-live="polite">${last?esc(last.message):active?'Alege o celula':'Asteapta mutarea adversarului'}</div>
+  <div class="duel-status${last&&last.status!=='miss'?' successful':''}" aria-live="polite">${active&&last&&last.status!=='miss'?esc(last.message)+' Mai trage!':active?'Alege o celula':last?esc(last.message):'Asteapta mutarea adversarului'}</div>
  </section>`;
 }
 function renderPlay(b){
@@ -229,7 +229,7 @@ function perform(action,el){
    const idx=Number(el.dataset.cell),result=shoot(b.mode,b.placements[1-attacker],b.shots[attacker],idx);if(!result)return;
    b.shots[attacker]=result.shots;b.lastShots[attacker]={message:result.message,status:result.status};
    if(result.won){b.winner=attacker;b.phase='finished';window.scrollTo(0,0);}
-   else b.turn=1-attacker;
+   else if(result.status==='miss')b.turn=1-attacker;
  }
  else if(action==='new-battle'||action==='restart-battle'){if(action==='restart-battle'&&!confirm('Începi o partidă nouă? Partida curentă va fi pierdută.'))return;state.battles[b.mode]=newBattle(b.mode,[...state.players]);}
  else return;

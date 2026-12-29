@@ -36,12 +36,19 @@ test('app navigation, local progress, mixed fleet repositioning and pass-and-pla
  assert.equal((app.innerHTML.match(/data-action="fire"/g)||[]).length,2*SIZE*SIZE);
  assert.doesNotMatch(app.innerHTML,/data-piece=/,'both fleets stay secret');
  assert.match(app.innerHTML,/duel-top is-active/);assert.match(app.innerHTML,/duel-bottom is-waiting/);
- click('fire',{cell:'0',attacker:'1'});assert.equal(Object.keys(getBattle().shots[1]).length,0,'inactive side cannot shoot');
- click('fire',{cell:'0',attacker:'0'});assert.equal(getBattle().turn,1);assert.equal(getBattle().phase,'play');assert.ok(getBattle().lastShots[0]);
- assert.match(app.innerHTML,/duel-bottom is-active/);assert.doesNotMatch(app.innerHTML,/PREDAREA TELEFONULUI/);
- click('fire',{cell:'1',attacker:'0'});assert.equal(Object.keys(getBattle().shots[0]).length,1,'same player cannot shoot twice');
- click('fire',{cell:'0',attacker:'1'});assert.equal(getBattle().turn,0);assert.ok(getBattle().lastShots[1]);
- click('fire',{cell:'0',attacker:'0'});assert.equal(getBattle().turn,0,'repeat shot does not consume turn');
- click('fire',{cell:'1',attacker:'0'});assert.equal(getBattle().turn,1);
- click('home');click('open-mixed');assert.equal(getBattle().turn,1);assert.equal(JSON.parse(saved).maze.level,1);
+ const initialBattle=getBattle();
+ const opponentFleet=initialBattle.placements[1],ownFleet=initialBattle.placements[0];
+ const free=(fleet)=>Array.from({length:SIZE*SIZE},(_,i)=>i).find(i=>!fleet.some(p=>p.cells.includes(i)));
+ click('fire',{cell:String(free(ownFleet)),attacker:'1'});assert.equal(Object.keys(getBattle().shots[1]).length,0,'inactive side cannot shoot');
+ const target=opponentFleet[0].cells[1];
+ click('fire',{cell:String(target),attacker:'0'});assert.equal(getBattle().turn,0,'hit keeps the same player');assert.equal(getBattle().lastShots[0].status,'hit');assert.match(app.innerHTML,/Mai trage!/);
+ click('fire',{cell:String(opponentFleet[0].anchor),attacker:'0'});assert.equal(getBattle().turn,0,'cockpit hit keeps the same player');assert.equal(getBattle().lastShots[0].status,'head');
+ const boat=opponentFleet[2];for(const cell of boat.cells){click('fire',{cell:String(cell),attacker:'0'});assert.equal(getBattle().turn,0,'boat hits and sinking retain the same player');}
+ click('fire',{cell:String(free(opponentFleet)),attacker:'0'});assert.equal(getBattle().turn,1,'only a miss passes the turn');assert.equal(getBattle().lastShots[0].status,'miss');assert.match(app.innerHTML,/duel-bottom is-active/);assert.doesNotMatch(app.innerHTML,/PREDAREA TELEFONULUI/);
+ const count=Object.keys(getBattle().shots[0]).length;
+ click('fire',{cell:String(opponentFleet[1].anchor),attacker:'0'});assert.equal(Object.keys(getBattle().shots[0]).length,count,'waiting player cannot shoot');
+ click('fire',{cell:String(ownFleet[0].anchor),attacker:'1'});assert.equal(getBattle().turn,1,'second player also retains turn on hit');
+ click('fire',{cell:String(free(ownFleet)),attacker:'1'});assert.equal(getBattle().turn,0);
+ click('fire',{cell:String(target),attacker:'0'});assert.equal(getBattle().turn,0,'repeat shot does not consume turn');
+ click('home');click('open-mixed');assert.equal(getBattle().turn,0);assert.equal(JSON.parse(saved).maze.level,1);
 });
