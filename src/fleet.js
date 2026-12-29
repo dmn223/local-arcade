@@ -59,7 +59,18 @@ export function autoPlace(mode,rng=Math.random) {
   throw new Error('Nu am putut amplasa piesele.');
 }
 export function newBattle(mode='mixed',players=['Patri','Tu']) {
-  return {mode,players,phase:'setup',setupPlayer:0,turn:0,placements:[[],[]],shots:[{},{}],rotation:0,selectedPiece:0,pending:null,winner:null,nextPhase:null,nextPlayer:null};
+  return {mode,players,phase:'setup',setupPlayer:0,turn:0,placements:[[],[]],shots:[{},{}],rotation:0,selectedPiece:0,lastShots:[null,null],pending:null,winner:null,nextPhase:null,nextPlayer:null};
+}
+// Keep games saved before the shared-screen update. A previous shot still counts.
+export function prepareDuel(b) {
+  if(!Array.isArray(b.lastShots))b.lastShots=[null,null];
+  if(b.phase==='handoff'&&b.nextPhase==='play'){
+    if(b.pending)b.lastShots[b.turn]=b.pending;
+    b.turn=b.nextPlayer;b.phase='play';b.pending=null;b.nextPlayer=null;b.nextPhase=null;
+  }else if(b.phase==='play'&&b.pending){
+    b.lastShots[b.turn]=b.pending;b.turn=1-b.turn;b.pending=null;
+  }
+  return b;
 }
 function isDestroyed(mode,p,shots) {
   return CONFIGS[mode].pieces[p.pieceIndex].type==='plane'?shots[p.anchor]==='head':p.cells.every(c=>shots[c]==='hit');
